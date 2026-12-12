@@ -38,9 +38,15 @@ class OrderController extends Controller
 
     public function updateStatus(UpdateOrderStatusRequest $request, Order $order): JsonResponse
     {
-        $order->update([
-            'status' => $request->validated('status'),
-        ]);
+        if ($request->validated('status') === OrderStatus::Cancelled->value) {
+            return $this->cancel($order);
+        }
+
+        DB::transaction(function () use ($order, $request) {
+            $current = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            abort_if($current->status === OrderStatus::Cancelled, 422, 'A cancelled order cannot be reopened.');
+            $current->update(['status' => $request->validated('status')]);
+        });
 
         return response()->json([
             'message' => 'Order status updated successfully.',
@@ -51,6 +57,7 @@ class OrderController extends Controller
     public function cancel(Order $order): JsonResponse
     {
         DB::transaction(function () use ($order) {
+            $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
             if ($order->status !== OrderStatus::Cancelled) {
                 foreach ($order->items as $item) {
                     $item->product()->increment('stock', $item->quantity);

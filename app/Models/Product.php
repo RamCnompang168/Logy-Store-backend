@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Database\Factories\ProductFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -10,8 +11,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Product extends Model
 {
-    /** @use HasFactory<\Database\Factories\ProductFactory> */
+    /** @use HasFactory<ProductFactory> */
     use HasFactory;
+
+    public const LOW_STOCK = 5;
 
     protected $fillable = [
         'category_id',
@@ -67,7 +70,7 @@ class Product extends Model
 
     public function scopeVisible(Builder $query): Builder
     {
-        return $query->where('is_active', true);
+        return $query->where('is_active', true)->whereHas('category', fn ($category) => $category->where('is_active', true));
     }
 
     public function scopeFeatured(Builder $query): Builder

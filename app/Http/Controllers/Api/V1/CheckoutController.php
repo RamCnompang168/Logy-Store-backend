@@ -20,18 +20,18 @@ class CheckoutController extends Controller
     public function store(PlaceOrderRequest $request): JsonResponse
     {
         $user = $request->user();
-        $cart = Cart::resolveForUser($user)->load(['items.product']);
-
-        abort_if($cart->items->isEmpty(), 422, 'Your cart is empty.');
-
-        $address = $this->resolveAddress($request);
+        $cart = Cart::resolveForUser($user);
         $shippingFee = 3.99;
 
-        $order = DB::transaction(function () use ($request, $user, $cart, $address, $shippingFee) {
-            $items = $cart->items;
+        $order = DB::transaction(function () use ($request, $user, $cart, $shippingFee) {
+            Cart::whereKey($cart->id)->lockForUpdate()->firstOrFail();
+            $items = $cart->items()->with('product')->orderBy('product_id')->lockForUpdate()->get();
+            abort_if($items->isEmpty(), 422, 'Your cart is empty.');
+            $address = $this->resolveAddress($request);
 
             foreach ($items as $item) {
-                abort_if($item->product->stock < $item->quantity, 422, "Not enough stock for {$item->product->name}.");
+                $reserved = $item->product()->visible()->where('stock', '>=', $item->quantity)->decrement('stock', $item->quantity);
+                abort_unless($reserved, 422, "Not enough stock for {$item->product->name}.");
             }
 
             $subtotal = $items->sum(fn ($item) => $item->quantity * $item->unit_price);
@@ -70,11 +70,9 @@ class CheckoutController extends Controller
                     'quantity' => $item->quantity,
                     'line_total' => $item->unit_price * $item->quantity,
                 ]);
-
-                $item->product()->decrement('stock', $item->quantity);
             }
 
-            $cart->items()->delete();
+            $cart->items()->whereKey($items->modelKeys())->delete();
 
             return $order;
         });

@@ -14,7 +14,7 @@ class CategoryController extends Controller
     {
         $categories = Category::query()
             ->where('is_active', true)
-            ->withCount('products')
+            ->withCount(['products' => fn ($products) => $products->where('is_active', true)])
             ->when($request->boolean('with_all'), fn ($query) => $query->orWhere('is_active', false))
             ->orderBy('sort_order')
             ->orderBy('name')

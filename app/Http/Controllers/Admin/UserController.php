@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\UserResource;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class UserController extends Controller
 {
@@ -22,6 +23,14 @@ class UserController extends Controller
                 'total' => $users->total(),
             ],
         ]);
+    }
+
+    public function updateRole(Request $request, User $user): JsonResponse
+    {
+        abort_if($user->isAdmin(), 422, 'Administrator roles cannot be changed here.');
+        $user->update($request->validate(['role' => ['required', 'in:staff,customer']]));
+
+        return response()->json(['data' => UserResource::make($user->fresh())]);
     }
 
     public function disable(User $user): JsonResponse

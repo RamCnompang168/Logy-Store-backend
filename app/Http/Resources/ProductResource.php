@@ -2,10 +2,11 @@
 
 namespace App\Http\Resources;
 
+use App\Models\Product;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
-/** @mixin \App\Models\Product */
+/** @mixin Product */
 class ProductResource extends JsonResource
 {
     public function toArray(Request $request): array
@@ -25,8 +26,9 @@ class ProductResource extends JsonResource
             'short_description' => $this->short_description,
             'price' => (float) $this->price,
             'compare_at_price' => $this->compare_at_price !== null ? (float) $this->compare_at_price : null,
-            'discount_percent' => $this->compare_at_price ? round((1 - ($this->price / $this->compare_at_price)) * 100) : 0,
+            'discount_percent' => (float) $this->compare_at_price > 0 ? round((1 - ($this->price / $this->compare_at_price)) * 100) : 0,
             'stock' => $this->stock,
+            'low_stock' => $this->stock <= Product::LOW_STOCK,
             'featured' => $this->featured,
             'is_new_arrival' => $this->is_new_arrival,
             'is_active' => $this->is_active,

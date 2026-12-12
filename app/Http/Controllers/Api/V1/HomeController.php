@@ -29,7 +29,7 @@ class HomeController extends Controller
 
         $categories = Category::query()
             ->where('is_active', true)
-            ->withCount('products')
+            ->withCount(['products' => fn ($products) => $products->where('is_active', true)])
             ->orderBy('sort_order')
             ->orderBy('name')
             ->take(8)
@@ -37,9 +37,9 @@ class HomeController extends Controller
 
         return response()->json([
             'hero' => [
-                'title' => 'Everything your customer needs, all in one beautiful store.',
-                'subtitle' => 'Logy Store blends a polished storefront with a flexible commerce API built for future growth.',
-                'primary_cta' => 'Shop now',
+                'title' => 'Sound for slow mornings.',
+                'subtitle' => 'Put the kettle on. Pick a record. Find the headphones and everyday gear that go with your first cup.',
+                'primary_cta' => 'Shop audio',
                 'secondary_cta' => 'View categories',
             ],
             'featured_products' => ProductResource::collection($featured)->resolve(),

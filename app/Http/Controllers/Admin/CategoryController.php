@@ -7,6 +7,7 @@ use App\Http\Requests\Catalog\CategoryRequest;
 use App\Http\Resources\CategoryResource;
 use App\Models\Category;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class CategoryController extends Controller
@@ -20,18 +21,22 @@ class CategoryController extends Controller
 
     public function store(CategoryRequest $request): JsonResponse
     {
-        $category = Category::create([
-            'name' => $request->validated('name'),
-            'slug' => Str::slug($request->validated('slug') ?: $request->validated('name')),
-            'description' => $request->validated('description'),
-            'image_url' => $request->validated('image_url'),
-            'is_active' => $request->boolean('is_active', true),
-            'sort_order' => $request->integer('sort_order', 0),
-        ]);
+        $category = DB::transaction(function () use ($request) {
+            $category = Category::create([
+                'name' => $request->validated('name'),
+                'slug' => (string) Str::uuid(),
+                'description' => $request->validated('description'),
+                'image_url' => $request->validated('image_url'),
+                'is_active' => $request->boolean('is_active', true),
+                'sort_order' => $request->integer('sort_order', 0),
+            ]);
 
-        $category->update([
-            'slug' => $category->slug.'-'.$category->id,
-        ]);
+            $category->update([
+                'slug' => Str::slug($request->validated('slug') ?: $request->validated('name')).'-'.$category->id,
+            ]);
+
+            return $category;
+        });
 
         return response()->json([
             'message' => 'Category created successfully.',

@@ -54,6 +54,7 @@ class ProductController extends Controller
 
     public function show(Product $product): JsonResponse
     {
+        abort_unless($product->is_active && $product->category?->is_active, 404);
         $product->load(['category', 'images']);
 
         return response()->json([

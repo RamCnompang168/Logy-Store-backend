@@ -11,14 +11,16 @@ use App\Models\Product;
 use App\Models\ProductImage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class ProductController extends Controller
 {
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        $products = Product::with(['category', 'images'])->latest()->paginate(12);
+        $products = Product::with(['category', 'images'])->when($request->boolean('low_stock'), fn ($query) => $query->where('stock', '<=', Product::LOW_STOCK))
+            ->latest('id')->paginate(12);
 
         return response()->json([
             'data' => ProductResource::collection($products)->resolve(),
@@ -33,26 +35,7 @@ class ProductController extends Controller
 
     public function store(ProductRequest $request): JsonResponse
     {
-        $product = Product::create([
-            'category_id' => $request->validated('category_id'),
-            'name' => $request->validated('name'),
-            'slug' => Str::slug($request->validated('slug') ?: $request->validated('name')),
-            'sku' => $request->validated('sku'),
-            'description' => $request->validated('description'),
-            'short_description' => $request->validated('short_description'),
-            'price' => $request->validated('price'),
-            'compare_at_price' => $request->validated('compare_at_price'),
-            'stock' => $request->validated('stock'),
-            'featured' => $request->boolean('featured', false),
-            'is_new_arrival' => $request->boolean('is_new_arrival', true),
-            'is_active' => $request->boolean('is_active', true),
-        ]);
-
-        $product->update([
-            'slug' => $product->slug.'-'.$product->id,
-        ]);
-
-        $this->syncImages($product, $request);
+        $product = $this->saveProduct($request, new Product);
 
         return response()->json([
             'message' => 'Product created successfully.',
@@ -69,27 +52,22 @@ class ProductController extends Controller
 
     public function update(ProductRequest $request, Product $product): JsonResponse
     {
-        $product->update([
-            'category_id' => $request->validated('category_id'),
-            'name' => $request->validated('name'),
-            'slug' => Str::slug($request->validated('slug') ?: $request->validated('name')).'-'.$product->id,
-            'sku' => $request->validated('sku'),
-            'description' => $request->validated('description'),
-            'short_description' => $request->validated('short_description'),
-            'price' => $request->validated('price'),
-            'compare_at_price' => $request->validated('compare_at_price'),
-            'stock' => $request->validated('stock'),
-            'featured' => $request->boolean('featured', $product->featured),
-            'is_new_arrival' => $request->boolean('is_new_arrival', $product->is_new_arrival),
-            'is_active' => $request->boolean('is_active', $product->is_active),
-        ]);
-
-        $this->syncImages($product, $request);
+        $this->saveProduct($request, $product);
 
         return response()->json([
             'message' => 'Product updated successfully.',
             'data' => ProductResource::make($product->fresh(['category', 'images'])),
         ]);
+    }
+
+    public function restock(Request $request, Product $product): JsonResponse
+    {
+        $quantity = $request->validate(['quantity' => ['required', 'integer', 'min:1', 'max:2147483647']])['quantity'];
+        $updated = Product::whereKey($product->id)->where('stock', '<=', 2147483647 - $quantity)
+            ->increment('stock', $quantity);
+        abort_unless($updated, 422, 'The resulting quantity is too large.');
+
+        return response()->json(['data' => ProductResource::make($product->fresh(['category', 'images']))]);
     }
 
     public function destroy(Product $product): JsonResponse
@@ -138,32 +116,48 @@ class ProductController extends Controller
         ]);
     }
 
-    private function syncImages(Product $product, Request $request): void
+    private function saveProduct(ProductRequest $request, Product $product): Product
     {
-        $files = $request->file('images', []);
-        $urls = $request->input('image_urls', []);
+        $storedPaths = [];
+        try {
+            return DB::transaction(function () use ($request, $product, &$storedPaths) {
+                if ($product->exists) {
+                    $product = Product::whereKey($product->id)->lockForUpdate()->firstOrFail();
+                    abort_if($request->has('expected_stock') && $request->integer('expected_stock') !== $product->stock,
+                        409, 'Stock changed while you were editing. Reopen this product to review the current quantity.');
+                }
+                $product->fill($request->safe()->except(['slug', 'images', 'image_urls', 'expected_stock']));
+                $slug = Str::slug($request->validated('slug') ?: $product->name);
+                if (! $product->exists) {
+                    $product->slug = (string) Str::uuid();
+                    $product->is_active = $request->boolean('is_active', true);
+                    $product->is_new_arrival = $request->boolean('is_new_arrival', true);
+                    $product->save();
+                }
+                $product->slug = $slug.'-'.$product->id;
+                $product->save();
+                $position = (int) $product->images()->max('sort_order');
+                $primary = ! $product->images()->exists();
+                $images = [];
+                foreach ($request->file('images', []) as $index => $file) {
+                    $path = $file->store('products', 'public');
+                    abort_unless($path, 503, 'The product photo could not be saved.');
+                    $storedPaths[] = $path;
+                    $images[] = ['url' => $path, 'alt_text' => $request->input("image_alts.$index", $product->name)];
+                }
+                foreach (array_filter($request->input('image_urls', [])) as $url) {
+                    $images[] = ['url' => $url, 'alt_text' => $product->name];
+                }
+                foreach ($images as $image) {
+                    $product->images()->create($image + ['is_primary' => $primary, 'sort_order' => ++$position]);
+                    $primary = false;
+                }
 
-        foreach ($files as $index => $file) {
-            $path = $file->store('products', 'public');
-            $product->images()->create([
-                'url' => $path,
-                'alt_text' => $request->input("image_alts.$index", $product->name),
-                'is_primary' => $product->images()->count() === 0 && $index === 0,
-                'sort_order' => $product->images()->count() + $index,
-            ]);
-        }
-
-        foreach ($urls as $index => $url) {
-            if (! $url) {
-                continue;
-            }
-
-            $product->images()->create([
-                'url' => $url,
-                'alt_text' => $product->name,
-                'is_primary' => $product->images()->count() === 0 && empty($files) && $index === 0,
-                'sort_order' => $product->images()->count() + $index,
-            ]);
+                return $product;
+            });
+        } catch (\Throwable $exception) {
+            Storage::disk('public')->delete($storedPaths);
+            throw $exception;
         }
     }
 }
